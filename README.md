@@ -6,6 +6,18 @@ Zero Electron. Zero Tauri. Zero WebView2. Zero telemetry. Zero administrator pri
 
 ---
 
+## Screenshots
+
+| Audio Mixer (Dark) | Audio Mixer (Light) |
+| :---: | :---: |
+| <img src="docs/screenshots/mixer_dark.png" width="360" alt="Smart Audio Manager Mixer Dark" /> | <img src="docs/screenshots/mixer_light.png" width="360" alt="Smart Audio Manager Mixer Light" /> |
+
+| Devices & Priority Auto-Switch | Profiles & Automation Rules |
+| :---: | :---: |
+| <img src="docs/screenshots/devices_dark.png" width="360" alt="Devices & Priority" /> | <img src="docs/screenshots/rules_dark.png" width="360" alt="Profiles & Rules" /> |
+
+---
+
 ## Key Features
 
 ### Core Audio & Mixer
