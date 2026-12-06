@@ -1,0 +1,1156 @@
+import { ComboBox, LineEdit, CheckBox, ScrollView } from "std-widgets.slint";
+
+export struct UiDevice {
+    id: string,
+    name: string,
+    is-default: bool,
+    volume: float,
+    muted: bool,
+    peak: float,
+    priority-rank: int,
+}
+
+export struct UiSession {
+    key: string,
+    display-name: string,
+    process-name: string,
+    volume: float,
+    muted: bool,
+    balance: float,
+    balance-supported: bool,
+    peak: float,
+    is-active: bool,
+    has-icon: bool,
+    icon: image,
+    device-id: string,
+    device-index: int,
+}
+
+export struct UiProfile {
+    id: string,
+    name: string,
+    built-in: bool,
+    active: bool,
+}
+
+export struct UiRule {
+    id: string,
+    name: string,
+    enabled: bool,
+    priority: int,
+    summary: string,
+}
+
+export struct UiHotkey {
+    id: string,
+    label: string,
+    combo: string,
+    enabled: bool,
+}
+
+global Palette {
+    in property <bool> dark: true;
+
+    out property <color> bg: dark ? #16181f : #f3f5f9;
+    out property <color> surface: dark ? #1e212b : #ffffff;
+    out property <color> card: dark ? #242834 : #ffffff;
+    out property <color> card-hover: dark ? #2c3140 : #f0f3f8;
+    out property <color> border: dark ? #323747 : #dce1eb;
+    out property <color> text: dark ? #f2f4f8 : #181c24;
+    out property <color> text-muted: dark ? #9aa1b2 : #5d6679;
+    out property <color> accent: #3b82f6;
+    out property <color> accent-soft: dark ? #1e3459 : #dbeafe;
+    out property <color> success: #22c55e;
+    out property <color> warning: #f59e0b;
+    out property <color> danger: #ef4444;
+    out property <color> track: dark ? #363c4f : #dce2ee;
+}
+
+component PeakSlider inherits Rectangle {
+    in-out property <float> value: 0.5;
+    in property <float> peak: 0.0;
+    in property <bool> muted: false;
+    in property <bool> enabled: true;
+    callback changed(float);
+
+    height: 22px;
+    background: transparent;
+
+    // Background track
+    Rectangle {
+        y: (parent.height - 6px) / 2;
+        width: parent.width;
+        height: 6px;
+        border-radius: 3px;
+        background: Palette.track;
+        clip: true;
+
+        // Volume fill
+        Rectangle {
+            x: 0;
+            y: 0;
+            height: parent.height;
+            width: parent.width * clamp(root.value, 0.0, 1.0);
+            border-radius: 3px;
+            background: root.muted ? Palette.text-muted : Palette.accent;
+        }
+
+        // Subtle live audio peak overlay inside track
+        if !root.muted && root.peak > 0.01: Rectangle {
+            x: 0;
+            y: parent.height - 2px;
+            height: 2px;
+            width: parent.width * clamp(root.peak * root.value, 0.0, 1.0);
+            background: root.peak > 0.85 ? Palette.danger : Palette.success;
+        }
+    }
+
+    // Thumb knob
+    Rectangle {
+        x: clamp(root.value, 0.0, 1.0) * (parent.width - 14px);
+        y: (parent.height - 14px) / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.muted ? Palette.text-muted : #ffffff;
+        border-width: 2px;
+        border-color: root.muted ? Palette.border : Palette.accent;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down || (self.pressed && ev.kind == PointerEventKind.move)) {
+                let ratio = clamp(self.mouse-x / max(root.width, 1px), 0.0, 1.0);
+                root.value = ratio;
+                root.changed(ratio);
+            }
+        }
+    }
+}
+
+component BalanceSlider inherits Rectangle {
+    in-out property <float> balance: 0.0; // -1.0 .. +1.0
+    callback changed(float);
+
+    height: 18px;
+    background: transparent;
+
+    Rectangle {
+        y: (parent.height - 4px) / 2;
+        width: parent.width;
+        height: 4px;
+        border-radius: 2px;
+        background: Palette.track;
+
+        // Center notch
+        Rectangle {
+            x: parent.width / 2 - 1px;
+            y: -2px;
+            width: 2px;
+            height: 8px;
+            background: Palette.text-muted;
+        }
+    }
+
+    Rectangle {
+        x: ((clamp(root.balance, -1.0, 1.0) + 1.0) / 2.0) * (parent.width - 12px);
+        y: (parent.height - 12px) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Palette.accent;
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down || (self.pressed && ev.kind == PointerEventKind.move)) {
+                let norm = clamp(self.mouse-x / max(root.width, 1px), 0.0, 1.0);
+                let b = norm * 2.0 - 1.0;
+                let snapped = (b > -0.06 && b < 0.06) ? 0.0 : b;
+                root.balance = snapped;
+                root.changed(snapped);
+            }
+        }
+    }
+}
+
+component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    callback clicked;
+
+    height: 28px;
+    border-radius: 7px;
+    background: root.active
+        ? Palette.accent
+        : (ta.has-hover ? (root.danger ? #4a1d24 : Palette.card-hover) : Palette.card);
+    border-width: 1px;
+    border-color: root.active ? Palette.accent : (root.danger && ta.has-hover ? Palette.danger : Palette.border);
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-size: 11.5px;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? #ffffff : (root.danger && ta.has-hover ? Palette.danger : Palette.text);
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component MuteButton inherits Rectangle {
+    in property <bool> muted: false;
+    in property <bool> is-mic: false;
+    callback clicked;
+
+    width: 34px;
+    height: 28px;
+    border-radius: 7px;
+    background: root.muted ? #451c22 : (ta.has-hover ? Palette.card-hover : Palette.surface);
+    border-width: 1px;
+    border-color: root.muted ? Palette.danger : Palette.border;
+
+    Text {
+        text: root.muted ? "OFF" : (root.is-mic ? "MIC" : "ON");
+        font-size: 9.5px;
+        font-weight: 700;
+        color: root.muted ? Palette.danger : Palette.accent;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Smart Audio Manager";
+    preferred-width: 468px;
+    preferred-height: 620px;
+    min-width: 440px;
+    min-height: 500px;
+    background: Palette.bg;
+
+    in-out property <bool> dark-mode: true;
+    in-out property <int> active-tab: 0; // 0=Mixer, 1=Devices, 2=Automation, 3=Settings
+    in-out property <string> status-banner: "";
+    in-out property <bool> show-master-balance: false;
+    in-out property <string> expanded-app-key: "";
+
+    // Master & Mic state
+    in property <[string]> output-device-names: [];
+    in-out property <int> selected-output-index: 0;
+    in-out property <float> master-volume: 0.5;
+    in-out property <bool> master-muted: false;
+    in-out property <float> master-balance: 0.0;
+    in property <bool> master-balance-supported: true;
+    in property <float> master-peak: 0.0;
+
+    in property <string> active-mic-name: "No Microphone";
+    in-out property <float> mic-volume: 0.8;
+    in-out property <bool> mic-muted: false;
+    in property <float> mic-peak: 0.0;
+    in property <bool> communication-active: false;
+
+    // Collections
+    in property <[UiDevice]> output-devices: [];
+    in property <[UiDevice]> input-devices: [];
+    in property <[UiSession]> sessions: [];
+    in property <[UiProfile]> profiles: [];
+    in property <[UiRule]> rules: [];
+    in property <[UiHotkey]> hotkeys: [];
+    in property <[string]> automation-log: [];
+
+    // Capabilities (honest OS runtime probe)
+    in property <bool> default-switching-supported: true;
+    in property <string> default-switching-note: "";
+    in property <bool> per-app-routing-supported: true;
+    in property <string> per-app-routing-note: "";
+    in property <bool> audio-service-connected: true;
+
+    // Settings state
+    in-out property <int> theme-mode-index: 0; // 0=System, 1=Dark, 2=Light
+    in-out property <bool> start-with-windows: false;
+    in-out property <bool> remember-app-volumes: true;
+    in-out property <bool> tray-wheel-enabled: true;
+    in-out property <int> tray-wheel-step-pct: 4;
+    in-out property <bool> auto-device-priority: false;
+
+    // Rule builder form state
+    in-out property <string> new-profile-name: "";
+    in-out property <string> new-rule-name: "";
+    in-out property <int> new-rule-trigger-idx: 0;
+    in-out property <string> new-rule-trigger-param: "";
+    in-out property <int> new-rule-action-idx: 0;
+    in-out property <string> new-rule-action-param: "gaming";
+
+    // Callbacks
+    callback hide-requested();
+    callback master-volume-changed(float);
+    callback master-mute-toggled();
+    callback master-balance-changed(float);
+    callback select-output-by-index(int);
+    callback mic-volume-changed(float);
+    callback mic-mute-toggled();
+
+    callback app-volume-changed(string, float);
+    callback app-mute-toggled(string, bool);
+    callback app-balance-changed(string, float);
+    callback app-route-changed(string, int);
+
+    callback set-default-output(string);
+    callback set-default-input(string);
+    callback device-volume-changed(string, float);
+    callback device-mute-toggled(string, bool);
+    callback move-device-priority(string, bool, int); // id, is_output, delta (-1/+1)
+
+    callback apply-profile(string);
+    callback restore-previous-state();
+    callback save-custom-profile(string);
+    callback delete-custom-profile(string);
+
+    callback toggle-rule(string, bool);
+    callback delete-rule(string);
+    callback add-rule(string, int, string, int, string);
+
+    callback theme-mode-changed(int);
+    callback startup-toggled(bool);
+    callback remember-volumes-toggled(bool);
+    callback tray-wheel-toggled(bool);
+    callback tray-wheel-step-changed(int);
+    callback auto-priority-toggled(bool);
+    callback update-hotkey(string, string, bool);
+    callback export-settings();
+    callback import-settings();
+
+    // Sync Palette dark mode
+    changed dark-mode => { Palette.dark = root.dark-mode; }
+    init => { Palette.dark = root.dark-mode; }
+
+    FocusScope {
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                root.hide-requested();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+
+            // ===== Top Header + Navigation Tabs =====
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        width: 26px;
+                        height: 26px;
+                        border-radius: 7px;
+                        background: Palette.accent;
+                        Text {
+                            text: "♫";
+                            font-size: 14px;
+                            font-weight: 700;
+                            color: #ffffff;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: "Smart Audio Manager";
+                            font-size: 13.5px;
+                            font-weight: 700;
+                            color: Palette.text;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    PillButton { text: "Mixer"; active: root.active-tab == 0; clicked => { root.active-tab = 0; } }
+                    PillButton { text: "Devices"; active: root.active-tab == 1; clicked => { root.active-tab = 1; } }
+                    PillButton { text: "Rules"; active: root.active-tab == 2; clicked => { root.active-tab = 2; } }
+                    PillButton { text: "Settings"; active: root.active-tab == 3; clicked => { root.active-tab = 3; } }
+                }
+            }
+
+            if root.status-banner != "": Rectangle {
+                height: 26px;
+                border-radius: 6px;
+                background: Palette.accent-soft;
+                border-width: 1px;
+                border-color: Palette.accent;
+                Text {
+                    text: root.status-banner;
+                    font-size: 11px;
+                    color: Palette.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // ==================== TAB 0: QUICK MIXER ====================
+            if root.active-tab == 0: VerticalLayout {
+                spacing: 9px;
+                vertical-stretch: 1;
+
+                // Quick Profile Row
+                HorizontalLayout {
+                    spacing: 6px;
+                    for prof in root.profiles: PillButton {
+                        text: prof.name;
+                        active: prof.active;
+                        clicked => { root.apply-profile(prof.id); }
+                    }
+                    PillButton {
+                        text: "Undo";
+                        clicked => { root.restore-previous-state(); }
+                    }
+                }
+
+                // Master Output Card
+                Rectangle {
+                    border-radius: 10px;
+                    background: Palette.card;
+                    border-width: 1px;
+                    border-color: Palette.border;
+
+                    VerticalLayout {
+                        padding: 11px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ComboBox {
+                                horizontal-stretch: 1;
+                                model: root.output-device-names;
+                                current-index <=> root.selected-output-index;
+                                enabled: root.default-switching-supported && root.output-device-names.length > 0;
+                                selected => { root.select-output-by-index(root.selected-output-index); }
+                            }
+                            if root.master-balance-supported: PillButton {
+                                text: "L/R";
+                                active: root.show-master-balance;
+                                clicked => { root.show-master-balance = !root.show-master-balance; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MuteButton {
+                                muted: root.master-muted;
+                                clicked => { root.master-mute-toggled(); }
+                            }
+                            PeakSlider {
+                                horizontal-stretch: 1;
+                                value <=> root.master-volume;
+                                peak: root.master-peak;
+                                muted: root.master-muted;
+                                changed(v) => { root.master-volume-changed(v); }
+                            }
+                            Text {
+                                width: 34px;
+                                text: Math.round(root.master-volume * 100) + "%";
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: Palette.text;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if root.show-master-balance && root.master-balance-supported: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "L"; font-size: 10.5px; color: Palette.text-muted; vertical-alignment: center; }
+                            BalanceSlider {
+                                horizontal-stretch: 1;
+                                balance <=> root.master-balance;
+                                changed(b) => { root.master-balance-changed(b); }
+                            }
+                            Text { text: "R"; font-size: 10.5px; color: Palette.text-muted; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // Microphone Quick Strip
+                Rectangle {
+                    border-radius: 10px;
+                    background: Palette.card;
+                    border-width: 1px;
+                    border-color: root.communication-active ? Palette.warning : Palette.border;
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: "Microphone · " + root.active-mic-name;
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: Palette.text-muted;
+                                overflow: elide;
+                            }
+                            if root.communication-active: Text {
+                                text: "● Call Active";
+                                font-size: 10.5px;
+                                font-weight: 600;
+                                color: Palette.warning;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MuteButton {
+                                muted: root.mic-muted;
+                                is-mic: true;
+                                clicked => { root.mic-mute-toggled(); }
+                            }
+                            PeakSlider {
+                                horizontal-stretch: 1;
+                                value <=> root.mic-volume;
+                                peak: root.mic-peak;
+                                muted: root.mic-muted;
+                                changed(v) => { root.mic-volume-changed(v); }
+                            }
+                            Text {
+                                width: 34px;
+                                text: Math.round(root.mic-volume * 100) + "%";
+                                font-size: 11.5px;
+                                font-weight: 600;
+                                color: Palette.text;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                // Per-Application Mixer Header
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: "Applications (" + root.sessions.length + ")";
+                        font-size: 11.5px;
+                        font-weight: 600;
+                        color: Palette.text-muted;
+                    }
+                    Text {
+                        text: root.audio-service-connected ? "Core Audio Active" : "Reconnecting AudioSrv...";
+                        font-size: 10.5px;
+                        color: root.audio-service-connected ? Palette.success : Palette.danger;
+                    }
+                }
+
+                // Scrollable Per-Application Sessions
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 7px;
+                        padding-right: 4px;
+
+                        if root.sessions.length == 0: Rectangle {
+                            height: 76px;
+                            border-radius: 10px;
+                            background: Palette.card;
+                            border-width: 1px;
+                            border-color: Palette.border;
+                            Text {
+                                text: "No active audio applications right now.\nStart playing audio in any app to control it here.";
+                                font-size: 11.5px;
+                                color: Palette.text-muted;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        for sess in root.sessions: Rectangle {
+                            border-radius: 10px;
+                            background: Palette.card;
+                            border-width: 1px;
+                            border-color: sess.is-active ? Palette.accent : Palette.border;
+
+                            VerticalLayout {
+                                padding: 9px;
+                                spacing: 6px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    // App Icon
+                                    Rectangle {
+                                        width: 26px;
+                                        height: 26px;
+                                        border-radius: 6px;
+                                        background: Palette.surface;
+                                        if sess.has-icon: Image {
+                                            width: 22px;
+                                            height: 22px;
+                                            source: sess.icon;
+                                            image-fit: contain;
+                                        }
+                                        if !sess.has-icon: Text {
+                                            text: "♪";
+                                            font-size: 13px;
+                                            color: Palette.accent;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 5px;
+                                            Text {
+                                                text: sess.display-name;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                                color: Palette.text;
+                                                overflow: elide;
+                                            }
+                                            if sess.is-active: Rectangle {
+                                                y: 4px;
+                                                width: 6px;
+                                                height: 6px;
+                                                border-radius: 3px;
+                                                background: Palette.success;
+                                            }
+                                        }
+                                    }
+
+                                    PillButton {
+                                        text: root.expanded-app-key == sess.key ? "Less" : "More";
+                                        clicked => {
+                                            if (root.expanded-app-key == sess.key) {
+                                                root.expanded-app-key = "";
+                                            } else {
+                                                root.expanded-app-key = sess.key;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    MuteButton {
+                                        muted: sess.muted;
+                                        clicked => { root.app-mute-toggled(sess.key, !sess.muted); }
+                                    }
+                                    PeakSlider {
+                                        horizontal-stretch: 1;
+                                        value: sess.volume;
+                                        peak: sess.peak;
+                                        muted: sess.muted;
+                                        changed(v) => { root.app-volume-changed(sess.key, v); }
+                                    }
+                                    Text {
+                                        width: 34px;
+                                        text: Math.round(sess.volume * 100) + "%";
+                                        font-size: 11.5px;
+                                        font-weight: 600;
+                                        color: Palette.text;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                // Expandable Per-App Routing & Balance
+                                if root.expanded-app-key == sess.key: VerticalLayout {
+                                    spacing: 6px;
+                                    padding-top: 4px;
+
+                                    if sess.balance-supported: HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Bal L"; font-size: 10px; color: Palette.text-muted; vertical-alignment: center; }
+                                        BalanceSlider {
+                                            horizontal-stretch: 1;
+                                            balance: sess.balance;
+                                            changed(b) => { root.app-balance-changed(sess.key, b); }
+                                        }
+                                        Text { text: "R"; font-size: 10px; color: Palette.text-muted; vertical-alignment: center; }
+                                    }
+
+                                    if root.per-app-routing-supported: HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Output:"; font-size: 10.5px; color: Palette.text-muted; vertical-alignment: center; }
+                                        ComboBox {
+                                            horizontal-stretch: 1;
+                                            model: root.output-device-names;
+                                            current-index: sess.device-index;
+                                            selected(idx) => { root.app-route-changed(sess.key, self.current-index); }
+                                        }
+                                    }
+                                    if !root.per-app-routing-supported: Text {
+                                        text: "Per-app routing unavailable on this OS build.";
+                                        font-size: 10px;
+                                        color: Palette.text-muted;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==================== TAB 1: DEVICES & PRIORITY ====================
+            if root.active-tab == 1: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 10px;
+                    padding-right: 4px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Output Devices"; font-size: 12.5px; font-weight: 700; color: Palette.text; vertical-alignment: center; }
+                        CheckBox {
+                            text: "Auto-Switch Priority";
+                            checked <=> root.auto-device-priority;
+                            toggled => { root.auto-priority-toggled(root.auto-device-priority); }
+                        }
+                    }
+
+                    for dev in root.output-devices: Rectangle {
+                        border-radius: 10px;
+                        background: Palette.card;
+                        border-width: 1px;
+                        border-color: dev.is-default ? Palette.accent : Palette.border;
+
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: (dev.is-default ? "[Default] " : "") + dev.name;
+                                    font-size: 12px;
+                                    font-weight: dev.is-default ? 700 : 500;
+                                    color: Palette.text;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                if !dev.is-default && root.default-switching-supported: PillButton {
+                                    text: "Set Default";
+                                    clicked => { root.set-default-output(dev.id); }
+                                }
+                                PillButton { text: "Up"; clicked => { root.move-device-priority(dev.id, true, -1); } }
+                                PillButton { text: "Dn"; clicked => { root.move-device-priority(dev.id, true, 1); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                MuteButton {
+                                    muted: dev.muted;
+                                    clicked => { root.device-mute-toggled(dev.id, !dev.muted); }
+                                }
+                                PeakSlider {
+                                    horizontal-stretch: 1;
+                                    value: dev.volume;
+                                    peak: dev.peak;
+                                    muted: dev.muted;
+                                    changed(v) => { root.device-volume-changed(dev.id, v); }
+                                }
+                                Text {
+                                    width: 34px;
+                                    text: Math.round(dev.volume * 100) + "%";
+                                    font-size: 11px;
+                                    color: Palette.text;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    Text { text: "Input Devices (Microphones)"; font-size: 12.5px; font-weight: 700; color: Palette.text; }
+
+                    for dev in root.input-devices: Rectangle {
+                        border-radius: 10px;
+                        background: Palette.card;
+                        border-width: 1px;
+                        border-color: dev.is-default ? Palette.accent : Palette.border;
+
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: (dev.is-default ? "[Default] " : "") + dev.name;
+                                    font-size: 12px;
+                                    font-weight: dev.is-default ? 700 : 500;
+                                    color: Palette.text;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                if !dev.is-default && root.default-switching-supported: PillButton {
+                                    text: "Set Default";
+                                    clicked => { root.set-default-input(dev.id); }
+                                }
+                                PillButton { text: "Up"; clicked => { root.move-device-priority(dev.id, false, -1); } }
+                                PillButton { text: "Dn"; clicked => { root.move-device-priority(dev.id, false, 1); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                MuteButton {
+                                    muted: dev.muted;
+                                    is-mic: true;
+                                    clicked => { root.device-mute-toggled(dev.id, !dev.muted); }
+                                }
+                                PeakSlider {
+                                    horizontal-stretch: 1;
+                                    value: dev.volume;
+                                    peak: dev.peak;
+                                    muted: dev.muted;
+                                    changed(v) => { root.device-volume-changed(dev.id, v); }
+                                }
+                                Text {
+                                    width: 34px;
+                                    text: Math.round(dev.volume * 100) + "%";
+                                    font-size: 11px;
+                                    color: Palette.text;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==================== TAB 2: AUTOMATION & PROFILES ====================
+            if root.active-tab == 2: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 10px;
+                    padding-right: 4px;
+
+                    // Custom Profile Creator
+                    Rectangle {
+                        border-radius: 10px;
+                        background: Palette.card;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 8px;
+                            Text { text: "Profiles (Snapshot Current Audio)"; font-size: 12px; font-weight: 700; color: Palette.text; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                LineEdit {
+                                    horizontal-stretch: 1;
+                                    placeholder-text: "Custom profile name (e.g. Stream)...";
+                                    text <=> root.new-profile-name;
+                                }
+                                PillButton {
+                                    text: "+ Save";
+                                    active: true;
+                                    clicked => {
+                                        if (root.new-profile-name != "") {
+                                            root.save-custom-profile(root.new-profile-name);
+                                            root.new-profile-name = "";
+                                        }
+                                    }
+                                }
+                            }
+                            for prof in root.profiles: HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: prof.name + (prof.built-in ? " (Built-in)" : " (Custom)");
+                                    font-size: 11.5px;
+                                    color: Palette.text;
+                                    vertical-alignment: center;
+                                }
+                                PillButton {
+                                    text: prof.active ? "Active" : "Apply";
+                                    active: prof.active;
+                                    clicked => { root.apply-profile(prof.id); }
+                                }
+                                if !prof.built-in: PillButton {
+                                    text: "Del";
+                                    danger: true;
+                                    clicked => { root.delete-custom-profile(prof.id); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Add New Automation Rule
+                    Rectangle {
+                        border-radius: 10px;
+                        background: Palette.card;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 7px;
+                            Text { text: "New Automation Rule"; font-size: 12px; font-weight: 700; color: Palette.text; }
+                            LineEdit {
+                                placeholder-text: "Rule name (e.g. Game Boost)...";
+                                text <=> root.new-rule-name;
+                            }
+                            ComboBox {
+                                model: [
+                                    "When App Launches",
+                                    "When App Closes",
+                                    "When Device Connects",
+                                    "When Device Disconnects",
+                                    "Time of Day (HH:MM)",
+                                    "When Audio Session Starts",
+                                    "Communication Call Started",
+                                    "Communication Call Ended"
+                                ];
+                                current-index <=> root.new-rule-trigger-idx;
+                            }
+                            if root.new-rule-trigger-idx < 6: LineEdit {
+                                placeholder-text: root.new-rule-trigger-idx == 4 ? "22:30" : "Process or device name (e.g. cs2.exe, Sony)...";
+                                text <=> root.new-rule-trigger-param;
+                            }
+                            ComboBox {
+                                model: [
+                                    "Apply Profile (id: gaming/work/night/music)",
+                                    "Set Master Volume (0-100)",
+                                    "Mute App (exe name)",
+                                    "Switch Output Device (name)",
+                                    "Restore Previous Settings"
+                                ];
+                                current-index <=> root.new-rule-action-idx;
+                            }
+                            if root.new-rule-action-idx < 4: LineEdit {
+                                placeholder-text: "Target value (e.g. gaming, 40, spotify.exe, Headset)...";
+                                text <=> root.new-rule-action-param;
+                            }
+                            PillButton {
+                                text: "+ Add Automation Rule";
+                                active: true;
+                                clicked => {
+                                    root.add-rule(
+                                        root.new-rule-name,
+                                        root.new-rule-trigger-idx,
+                                        root.new-rule-trigger-param,
+                                        root.new-rule-action-idx,
+                                        root.new-rule-action-param
+                                    );
+                                    root.new-rule-name = "";
+                                    root.new-rule-trigger-param = "";
+                                }
+                            }
+                        }
+                    }
+
+                    // Existing Rules
+                    Text { text: "Configured Rules (" + root.rules.length + ")"; font-size: 12px; font-weight: 700; color: Palette.text; }
+                    for rule in root.rules: Rectangle {
+                        border-radius: 10px;
+                        background: Palette.card;
+                        border-width: 1px;
+                        border-color: rule.enabled ? Palette.accent : Palette.border;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CheckBox {
+                                    horizontal-stretch: 1;
+                                    text: rule.name;
+                                    checked: rule.enabled;
+                                    toggled => { root.toggle-rule(rule.id, !rule.enabled); }
+                                }
+                                PillButton {
+                                    text: "Del";
+                                    danger: true;
+                                    clicked => { root.delete-rule(rule.id); }
+                                }
+                            }
+                            Text {
+                                text: rule.summary;
+                                font-size: 10.5px;
+                                color: Palette.text-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if root.automation-log.length > 0: Rectangle {
+                        border-radius: 10px;
+                        background: Palette.card;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 3px;
+                            Text { text: "Recent Activity"; font-size: 11px; font-weight: 700; color: Palette.text-muted; }
+                            for line in root.automation-log: Text {
+                                text: "• " + line;
+                                font-size: 10.5px;
+                                color: Palette.text-muted;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==================== TAB 3: SETTINGS, HOTKEYS & DIAGNOSTICS ====================
+            if root.active-tab == 3: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 10px;
+                    padding-right: 4px;
+
+                    // General & Appearance
+                    Rectangle {
+                        border-radius: 10px;
+                        background: Palette.card;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 8px;
+                            Text { text: "General & Appearance"; font-size: 12px; font-weight: 700; color: Palette.text; }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "Theme:"; font-size: 11.5px; color: Palette.text; vertical-alignment: center; }
+                                ComboBox {
+                                    horizontal-stretch: 1;
+                                    model: ["Follow Windows", "Dark", "Light"];
+                                    current-index <=> root.theme-mode-index;
+                                    selected => { root.theme-mode-changed(root.theme-mode-index); }
+                                }
+                            }
+
+                            CheckBox {
+                                text: "Start automatically with Windows";
+                                checked <=> root.start-with-windows;
+                                toggled => { root.startup-toggled(root.start-with-windows); }
+                            }
+                            CheckBox {
+                                text: "Remember per-application volume preferences";
+                                checked <=> root.remember-app-volumes;
+                                toggled => { root.remember-volumes-toggled(root.remember-app-volumes); }
+                            }
+                            CheckBox {
+                                text: "Mouse wheel volume over tray icon";
+                                checked <=> root.tray-wheel-enabled;
+                                toggled => { root.tray-wheel-toggled(root.tray-wheel-enabled); }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "Wheel step: " + root.tray-wheel-step-pct + "%";
+                                    font-size: 11px;
+                                    color: Palette.text-muted;
+                                    vertical-alignment: center;
+                                }
+                                PillButton {
+                                    text: "-";
+                                    clicked => {
+                                        if (root.tray-wheel-step-pct > 1) {
+                                            root.tray-wheel-step-pct -= 1;
+                                            root.tray-wheel-step-changed(root.tray-wheel-step-pct);
+                                        }
+                                    }
+                                }
+                                PillButton {
+                                    text: "+";
+                                    clicked => {
+                                        if (root.tray-wheel-step-pct < 15) {
+                                            root.tray-wheel-step-pct += 1;
+                                            root.tray-wheel-step-changed(root.tray-wheel-step-pct);
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PillButton { horizontal-stretch: 1; text: "Export Settings (.json)"; clicked => { root.export-settings(); } }
+                                PillButton { horizontal-stretch: 1; text: "Import Settings (.json)"; clicked => { root.import-settings(); } }
+                            }
+                        }
+                    }
+
+                    // Global Keyboard Shortcuts
+                    Rectangle {
+                        border-radius: 10px;
+                        background: Palette.card;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 7px;
+                            Text { text: "Global Keyboard Shortcuts"; font-size: 12px; font-weight: 700; color: Palette.text; }
+                            for hk in root.hotkeys: HorizontalLayout {
+                                spacing: 6px;
+                                CheckBox {
+                                    width: 175px;
+                                    text: hk.label;
+                                    checked: hk.enabled;
+                                    toggled => { root.update-hotkey(hk.id, hk.combo, !hk.enabled); }
+                                }
+                                ed := LineEdit {
+                                    horizontal-stretch: 1;
+                                    text: hk.combo;
+                                    accepted => { root.update-hotkey(hk.id, self.text, hk.enabled); }
+                                }
+                                PillButton {
+                                    text: "Set";
+                                    clicked => { root.update-hotkey(hk.id, ed.text, hk.enabled); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Honest Hardware & OS Compatibility Diagnostics
+                    Rectangle {
+                        border-radius: 10px;
+                        background: Palette.card;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            Text { text: "Windows Audio Compatibility"; font-size: 12px; font-weight: 700; color: Palette.text; }
+                            Text {
+                                text: "Default Switching: " + (root.default-switching-supported ? "Supported" : "Unavailable") + " — " + root.default-switching-note;
+                                font-size: 10.5px;
+                                color: Palette.text-muted;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "Per-App Routing: " + (root.per-app-routing-supported ? "Supported" : "Unavailable") + " — " + root.per-app-routing-note;
+                                font-size: 10.5px;
+                                color: Palette.text-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
